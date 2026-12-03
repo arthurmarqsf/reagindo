@@ -19,7 +19,7 @@ input,textarea{-webkit-user-select:text;user-select:text}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #ytWrap{position:absolute;overflow:hidden;display:none;background:#000}
 #ytWrap iframe,#yt{position:absolute;border:0;display:block}
-body.yt #ytWrap{display:block}
+body.yt #ytWrap{display:block;z-index:-1}
 body.yt #cv{pointer-events:none}
 #camHit{position:absolute;touch-action:none;border-radius:50%}
 
