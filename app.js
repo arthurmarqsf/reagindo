@@ -61,7 +61,7 @@ function setSource(src) {
   R.source = src; R.moments = []; renderMoments(); R.bubble = ''; S.zoom = 1; S.offX = 0; S.offY = 0;
   document.body.classList.toggle('yt', isYT());
   if (!src) { vid.removeAttribute('src'); vid.load(); stopYT(); }
-  else if (src.type === 'yt') { vid.removeAttribute('src'); vid.load(); loadYT(src.id); }
+  else if (src.type === 'yt') { vid.removeAttribute('src'); vid.load(); resumeYouTubeCamera(); loadYT(src.id); }
   else { stopYT(); vid.src = src.url; vid.load(); }
   setPaused(true); applyUI(); closeSheets();
   if (src) toast(isYT() ? 'YouTube carregado. Toque no ▶ pra começar' : 'Vídeo carregado. Toque no ▶ ou no vídeo');
@@ -84,7 +84,8 @@ async function loadYT(id) {
     events: {
       onReady: () => { R.ytReady = true; },
       onStateChange: (e) => {
-        if (e.data === YT.PlayerState.PLAYING) onPlay();
+        if (!isYT()) return;
+        if (e.data === YT.PlayerState.PLAYING) { onPlay(); resumeYouTubeCamera(); }
         else if (e.data === YT.PlayerState.PAUSED) onPause();
         else if (e.data === YT.PlayerState.ENDED) setPaused(true);
       },
@@ -100,7 +101,7 @@ const duration = () => isYT() ? (R.ytReady ? R.yt.getDuration() || 0 : 0) : (vid
 function seek(t) { t = Math.max(0, Math.min(duration() || 0, t)); if (isYT()) { R.ytReady && R.yt.seekTo(t, true); } else vid.currentTime = t; }
 function playMedia() {
   ensureAudio(); if (!R.source) return openSheet('#mediaSheet');
-  if (isYT()) { if (R.ytReady) R.yt.playVideo(); setTimeout(() => { if (R.paused && isYT()) toast('Se não começar, toque no vídeo do YouTube'); }, 1500); }
+  if (isYT()) { resumeYouTubeCamera(); if (R.ytReady) R.yt.playVideo(); setTimeout(() => { if (R.paused && isYT()) toast('Se não começar, toque no vídeo do YouTube'); }, 1500); }
   else vid.play().catch((e) => toast('Não deu play: ' + e.message));
 }
 function pauseMedia() { if (isYT()) { R.ytReady && R.yt.pauseVideo(); } else if (!vid.paused) vid.pause(); }
@@ -184,7 +185,21 @@ function applyUI() {
 /* ================= câmera + áudio ================= */
 let camStream = null, micStream = null;
 let ac = null, recDest = null, vidGain = null, sfxGain = null, analyser = null, micData = null, micNode = null;
-async function getCam() {
+let cameraRequest = null;
+function getCam() {
+  if (!cameraRequest) cameraRequest = openCamera().finally(() => { cameraRequest = null; });
+  return cameraRequest;
+}
+async function resumeYouTubeCamera() {
+  try {
+    if (cameraRequest) await cameraRequest;
+    else if (!camStream?.getVideoTracks().some(track => track.readyState === 'live')) await getCam();
+    if (cam.paused) await cam.play();
+  } catch {
+    toast('Confira a permissão da câmera e toque em ▶ para tentar de novo.', 4500);
+  }
+}
+async function openCamera() {
   if (camStream) camStream.getTracks().forEach((t) => t.stop());
   const s = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: S.facing, width: { ideal: S.res === '4k' ? 3840 : S.res === '1080' ? 1920 : 1280 }, height: { ideal: S.res === '4k' ? 2160 : S.res === '1080' ? 1080 : 720 } },
@@ -751,7 +766,7 @@ $('#closeResult').addEventListener('click', () => { $('#result').classList.add('
 
 /* ================= início ================= */
 async function wake() { try { await navigator.wakeLock.request('screen'); } catch {} }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); if (isYT()) resumeYouTubeCamera(); } });
 applyUI(); setPaused(true); wake(); requestAnimationFrame(frame);
 (async () => {
   try { await getCam(); }
