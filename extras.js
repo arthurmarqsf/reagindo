@@ -24,7 +24,7 @@ function loadSeg() {
   if (segMode || segLoading || segFail) return; segLoading = true;
   toast('Preparando o recorte de fundo… (só na 1ª vez demora)', 3500);
   try {
-    worker = new Worker('seg-worker.js?v=18');
+    worker = new Worker('seg-worker.js?v=20');
     const giveUp = setTimeout(() => { if (!segMode) { try { worker.terminate(); } catch {} worker = null; startMainSeg(); } }, 30000);
     worker.onmessage = (e) => {
       const m = e.data;

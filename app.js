@@ -259,6 +259,7 @@ let micChain = null, mixBus = null;
 function ensureAudio() {
   if (!ac) {
     const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return; // aparelho sem áudio web: o app segue funcionando sem sons/mixagem
     try { ac = new AC({ sampleRate: 48000, latencyHint: 'interactive' }); } catch { ac = new AC(); }
     recDest = ac.createMediaStreamDestination(); recDest.channelCount = 2;
     // mixagem da gravação → limitador → arquivo
@@ -311,7 +312,7 @@ async function getBuf(key, url) {
   return bufs[key];
 }
 async function playSound(key, url, btn) {
-  ensureAudio(); sfxGain.gain.value = S.sfxVol;
+  ensureAudio(); if (!ac) return toast('Esse aparelho não toca sons pelo app'); sfxGain.gain.value = S.sfxVol;
   if (playing.has(key)) { try { playing.get(key).stop(); } catch {} return; } // tocar de novo = parar
   try {
     const n = ac.createBufferSource(); n.buffer = await getBuf(key, url); n.connect(sfxGain); n.start();
@@ -812,11 +813,15 @@ function startRec() {
   // VP8 antes do VP9 (VP9 é pesado demais pra codificar ao vivo no celular)
   recMime = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.4d0028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
     .find((m) => MediaRecorder.isTypeSupported(m)) || '';
+  // quadro-chave a cada 2 s: no Chrome o MP4 só entrega pedaço em quadro-chave; sem isso, se o app fechasse, quase nada era recuperável
   const vbps = S.res === '4k' ? 30000000 : S.res === '1080' ? 14000000 : 8000000;
-  try { rec = new MediaRecorder(stream, recMime ? { mimeType: recMime, videoBitsPerSecond: vbps, audioBitsPerSecond: 192000 } : {}); }
+  try { rec = new MediaRecorder(stream, recMime ? { mimeType: recMime, videoBitsPerSecond: vbps, audioBitsPerSecond: 192000, videoKeyFrameIntervalDuration: 2000 } : {}); }
   catch (e) { return toast('Erro ao gravar: ' + e.message); }
   if (window.onRecStart) onRecStart();
-  chunks = []; rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); }; rec.onstop = finishRec; rec.start(1000);
+  chunks = []; rec.ondataavailable = (e) => { if (e.data && e.data.size) { chunks.push(e.data); if (window.recSafeChunk) recSafeChunk(e.data); } }; rec.onstop = finishRec;
+  rec.onerror = (e) => { console.error('MediaRecorder', e.error || e); toast('A gravação deu erro, salvando o que deu…', 4000); stopRec(); };
+  if (window.recSafeStart) recSafeStart(rec.mimeType || recMime, 'React ' + (R.source && R.source.name ? '· ' + R.source.name.replace(/\.[^.]+$/, '').slice(0, 24) : ''));
+  rec.start(1000);
   R.recording = true; R.recStart = performance.now(); $('#recBtn').classList.add('on');
   toast(R.source ? 'Gravando! Dê play e reaja 🎙️' : 'Gravando sua câmera');
   if (window.prompterOnRec) prompterOnRec(true);
@@ -827,7 +832,8 @@ async function finishRec() {
   const raw = new Blob(chunks, { type });
   $('#lastBtn').classList.remove('hidden'); $('#result').classList.remove('hidden');
   lastBlob = await prepareForPhotos(raw);
-  if (window.saveHistory) saveHistory(lastBlob, 'React ' + (R.source && R.source.name ? '· ' + R.source.name.replace(/\.[^.]+$/, '').slice(0, 24) : ''));
+  if (window.saveHistory) await saveHistory(lastBlob, 'React ' + (R.source && R.source.name ? '· ' + R.source.name.replace(/\.[^.]+$/, '').slice(0, 24) : ''));
+  if (window.recSafeDone) recSafeDone();
 }
 // converte pro MP4 padrão (o iPhone só mostra "Salvar Vídeo" pra esse formato) e prepara a tela de resultado
 async function prepareForPhotos(blob) {
