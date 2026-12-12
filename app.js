@@ -2,14 +2,15 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const vid = $('#vid'), cam = $('#cam'), cv = $('#cv'), ctx = cv.getContext('2d');
+const vid = $('#vid'), cam = $('#cam'), cv = $('#cv'), ctx = cv.getContext('2d', { alpha: true, desynchronized: false });
+ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
 const box = $('#frameBox');
 
 /* ================= estado ================= */
 const DEF = {
   layout: 'split', split: 0.42, camTop: true, camSize: 0.38, camShape: 'circle', camX: 0.76, camY: 0.2,
   mirror: true, facing: 'user', fill: false, vol: 1, duck: true, badge: true, autoClear: true,
-  zoom: 1, offX: 0, offY: 0, camZoom: 1, camOffX: 0, camOffY: 0, ytVertical: false, sfxVol: 0.8, tbCollapsed: false,
+  zoom: 1, offX: 0, offY: 0, camZoom: 1, camOffX: 0, camOffY: 0, ytVertical: false, fone: false, sfxVol: 0.8, tbCollapsed: false,
   countdown: true, wmOn: true, wmText: '', res: '720', camBg: 'normal', bgColor: '#00b140', light: 0, smooth: 0, bw: false, captions: false,
   tickerOn: false, tickerTag: 'LANCE', tickerText: '', endQ: 'Foi pênalti? Comenta aí!', autoNext: true, drawClear: true, penColor: '#ffd60a', penTool: 'arrow',
 };
@@ -19,6 +20,7 @@ const R = { source: null, paused: true, bubble: '', moments: [], recording: fals
 function load() { try { return JSON.parse(localStorage.getItem('reagindo2') || '{}'); } catch { return {}; } }
 function save() { try { localStorage.setItem('reagindo2', JSON.stringify(S)); } catch {} }
 const isYT = () => !!R.source && R.source.type === 'yt';
+const isImg = () => !!R.source && R.source.type === 'img';
 const fmt = (t) => { t = Math.max(0, t || 0); return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'); };
 function toast(m, ms = 2400) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms); }
 
@@ -62,9 +64,10 @@ function setSource(src) {
   document.body.classList.toggle('yt', isYT());
   if (!src) { vid.removeAttribute('src'); vid.load(); stopYT(); }
   else if (src.type === 'yt') { vid.removeAttribute('src'); vid.load(); resumeYouTubeCamera(); loadYT(src.id); }
+  else if (src.type === 'img') { stopYT(); vid.removeAttribute('src'); vid.load(); }
   else { stopYT(); vid.src = src.url; vid.load(); }
   setPaused(true); applyUI(); closeSheets();
-  if (src) toast(isYT() ? 'YouTube carregado. Toque no ▶ pra começar' : 'Vídeo carregado. Toque no ▶ ou no vídeo');
+  if (src) toast(isYT() ? 'YouTube carregado. Toque no ▶ pra começar' : isImg() ? 'Foto carregada 🖼️ (pinça pra dar zoom)' : 'Vídeo carregado. Toque no ▶ ou no vídeo');
 }
 
 /* ================= YouTube ================= */
@@ -101,6 +104,7 @@ const duration = () => isYT() ? (R.ytReady ? R.yt.getDuration() || 0 : 0) : (vid
 function seek(t) { t = Math.max(0, Math.min(duration() || 0, t)); if (isYT()) { R.ytReady && R.yt.seekTo(t, true); } else vid.currentTime = t; }
 function playMedia() {
   ensureAudio(); if (!R.source) return openSheet('#mediaSheet');
+  if (isImg()) return;
   if (isYT()) { resumeYouTubeCamera(); if (R.ytReady) R.yt.playVideo(); setTimeout(() => { if (R.paused && isYT()) toast('Se não começar, toque no vídeo do YouTube'); }, 1500); }
   else vid.play().catch((e) => toast('Não deu play: ' + e.message));
 }
@@ -154,9 +158,9 @@ $('#copyMoments').addEventListener('click', async () => {
 
 /* ================= ajustes ================= */
 const RANGES = ['camSize', 'vol', 'zoom', 'offX', 'offY', 'sfxVol'];
-const TOGGLES = ['camTop', 'duck', 'badge', 'fill', 'autoClear', 'ytVertical', 'countdown', 'wmOn', 'drawClear'];
+const TOGGLES = ['camTop', 'duck', 'badge', 'fill', 'autoClear', 'ytVertical', 'countdown', 'wmOn', 'drawClear', 'fone'];
 RANGES.forEach((k) => $('#' + k).addEventListener('input', (e) => { S[k] = +e.target.value; save(); }));
-TOGGLES.forEach((k) => $('#' + k).addEventListener('change', (e) => { S[k] = e.target.checked; save(); }));
+TOGGLES.forEach((k) => $('#' + k).addEventListener('change', (e) => { S[k] = e.target.checked; save(); if (k === 'fone') restartMic(); }));
 $$('[data-layout]').forEach((b) => b.addEventListener('click', () => {
   if (R.recording) return toast('Pare a gravação pra trocar o formato');
   S.layout = b.dataset.layout; save(); applyUI();
@@ -202,27 +206,60 @@ async function resumeYouTubeCamera() {
 async function openCamera() {
   if (camStream) camStream.getTracks().forEach((t) => t.stop());
   const s = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: S.facing, width: { ideal: S.res === '4k' ? 3840 : S.res === '1080' ? 1920 : 1280 }, height: { ideal: S.res === '4k' ? 2160 : S.res === '1080' ? 1080 : 720 } },
-    audio: micStream ? false : { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: { facingMode: S.facing, width: { ideal: S.res === '4k' ? 3840 : 1920 }, height: { ideal: S.res === '4k' ? 2160 : 1080 }, frameRate: { ideal: 30, max: 30 } },
+    audio: micStream ? false : micConstraints(),
   });
   camStream = new MediaStream(s.getVideoTracks()); cam.srcObject = camStream; cam.play().catch(() => {});
   if (!micStream && s.getAudioTracks().length) { micStream = new MediaStream(s.getAudioTracks()); hookMic(); }
 }
+/* Voz com qualidade de rádio: o "cancelamento de ruído" e o "ganho automático" do celular deixam a voz abafada e
+   bombando, então ficam DESLIGADOS. No lugar, uma cadeia de estúdio: corta grave de vento/mesa, dá presença,
+   comprime (volume sempre igual) e um limitador final na mixagem (voz + vídeo + sons nunca estouram). */
+function micConstraints() {
+  return { echoCancellation: !S.fone, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: 48000, sampleSize: 16 };
+}
+let micChain = null, mixBus = null;
 function ensureAudio() {
   if (!ac) {
-    ac = new (window.AudioContext || window.webkitAudioContext)();
-    recDest = ac.createMediaStreamDestination();
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { ac = new AC({ sampleRate: 48000, latencyHint: 'interactive' }); } catch { ac = new AC(); }
+    recDest = ac.createMediaStreamDestination(); recDest.channelCount = 2;
+    // mixagem da gravação → limitador → arquivo
+    mixBus = ac.createGain(); const lim = ac.createDynamicsCompressor();
+    lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.1;
+    mixBus.connect(lim); lim.connect(recDest);
     analyser = ac.createAnalyser(); analyser.fftSize = 1024; micData = new Uint8Array(analyser.fftSize);
     vidGain = ac.createGain(); const src = ac.createMediaElementSource(vid);
-    src.connect(vidGain); vidGain.connect(ac.destination); vidGain.connect(recDest);
-    sfxGain = ac.createGain(); sfxGain.connect(ac.destination); sfxGain.connect(recDest);
+    src.connect(vidGain); vidGain.connect(ac.destination); vidGain.connect(mixBus);
+    sfxGain = ac.createGain(); sfxGain.connect(ac.destination); sfxGain.connect(mixBus);
+    // cadeia da voz
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 85; hp.Q.value = 0.7;
+    const mud = ac.createBiquadFilter(); mud.type = 'peaking'; mud.frequency.value = 300; mud.Q.value = 1; mud.gain.value = -2;
+    const pres = ac.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 3500; pres.Q.value = 0.8; pres.gain.value = 3;
+    const air = ac.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 9000; air.gain.value = 2;
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -24; comp.knee.value = 8; comp.ratio.value = 3.5; comp.attack.value = 0.006; comp.release.value = 0.18;
+    const make = ac.createGain(); make.gain.value = 1.8;
+    hp.connect(mud); mud.connect(pres); pres.connect(air); air.connect(comp); comp.connect(make); make.connect(mixBus);
+    micChain = hp;
   }
   if (ac.state !== 'running') ac.resume();
   hookMic();
 }
 function hookMic() {
   if (!ac || !micStream || micNode) return;
-  micNode = ac.createMediaStreamSource(micStream); micNode.connect(analyser); micNode.connect(recDest);
+  micNode = ac.createMediaStreamSource(micStream); micNode.connect(analyser); micNode.connect(micChain);
+}
+// trocou "uso fone": pede o microfone de novo com/sem anti-eco
+async function restartMic() {
+  if (R.recording) return toast('Vale na próxima gravação');
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
+    if (micNode) { micNode.disconnect(); micNode = null; }
+    if (micStream) micStream.getTracks().forEach((t) => t.stop());
+    micStream = new MediaStream(s.getAudioTracks()); hookMic();
+    toast(S.fone ? 'Voz de estúdio (com fone) 🎧' : 'Anti-eco ligado (sem fone) 🔊');
+  } catch (e) { toast('Não consegui trocar o microfone: ' + e.message); }
 }
 document.addEventListener('pointerdown', () => ensureAudio(), { once: true });
 document.addEventListener('touchend', () => ensureAudio(), { once: true });
@@ -460,29 +497,39 @@ function audioTick() {
   if (vidGain) vidGain.gain.setTargetAtTime(target, ac.currentTime, 0.08);
   if (isYT() && R.ytReady) { const v = Math.round(target * 100); if (v !== lastYTVol) { lastYTVol = v; try { R.yt.setVolume(v); } catch {} } }
 }
-let lastDraw = 0, frameK = 1, vfN = 0;
+let lastDraw = 0, frameK = 1, vfN = 0; const FRAME_MS = 1000 / 30; let recTrack = null;
 /* quadro do vídeo da galeria guardado no tamanho que aparece na tela.
    Vídeo pesado (4K/60, HDR): se o aparelho apertar, atualiza em quadros alternados em vez de travar. */
 const vc = document.createElement('canvas'), vcx = vc.getContext('2d');
+/* foto: redimensiona UMA vez pro tamanho da tela (foto de 12 MP redesenhada a cada quadro travaria) */
+const ic = document.createElement('canvas'), icx = ic.getContext('2d'); let icSrc = null;
+function imgFrame(img, c) {
+  const w = Math.max(2, Math.min(img.naturalWidth, Math.round(c.w))), h = Math.max(2, Math.round(w * img.naturalHeight / img.naturalWidth));
+  if (icSrc !== img || ic.width !== w || ic.height !== h) { ic.width = w; ic.height = h; icx.imageSmoothingEnabled = true; icx.imageSmoothingQuality = 'high'; icx.drawImage(img, 0, 0, w, h); icSrc = img; }
+  return ic;
+}
 function videoFrame(c) {
   const skip = (window.perfLevel || 0) >= 1 && !R.paused ? 2 : 1;
   const w = Math.max(2, Math.min(vid.videoWidth, Math.round(c.w))), h = Math.max(2, Math.round(w * vid.videoHeight / vid.videoWidth));
   const resized = vc.width !== w || vc.height !== h;
-  if (resized) { vc.width = w; vc.height = h; }
+  if (resized) { vc.width = w; vc.height = h; vcx.imageSmoothingEnabled = true; vcx.imageSmoothingQuality = 'high'; }
   if (resized || R.paused || seeking || (vfN++ % skip) === 0) vcx.drawImage(vid, 0, 0, w, h);
   return vc;
 }
 function frame(now) {
   requestAnimationFrame(frame);
   // desenha no máximo a 30 quadros/s: é a velocidade da gravação, e metade do trabalho (não trava com vídeo 4K/60)
-  now = now || performance.now(); if (now - lastDraw < 31) return;
-  frameK = lastDraw ? Math.min(3, (now - lastDraw) / 16.7) : 2; lastDraw = now;
+  now = now || performance.now(); if (now - lastDraw < FRAME_MS - 6) return;
+  frameK = lastDraw ? Math.min(3, (now - lastDraw) / 16.7) : 2;
+  // relógio fixo de 33,3 ms: o atraso de um quadro não empurra os próximos (antes o ritmo oscilava entre 20 e 30 qps)
+  lastDraw = now - lastDraw > FRAME_MS * 3 ? now : lastDraw + FRAME_MS;
   audioTick();
   const W = cv.width, H = cv.height, L = layout(W, H), v = L.video;
   if (isYT()) ctx.clearRect(0, 0, W, H);
   else {
     ctx.fillStyle = '#111'; ctx.fillRect(0, 0, W, H);
     if (R.source && vid.readyState >= 2 && vid.videoWidth) { ctx.fillStyle = '#000'; ctx.fillRect(v.x, v.y, v.w, v.h); const c = contentRect(v, vid.videoWidth / vid.videoHeight, S.fill); drawImg(videoFrame(c), v, c, false); }
+    else if (isImg() && R.source.img.complete && R.source.img.naturalWidth) { const im = R.source.img; ctx.fillStyle = '#000'; ctx.fillRect(v.x, v.y, v.w, v.h); const c = contentRect(v, im.naturalWidth / im.naturalHeight, S.fill); drawImg(imgFrame(im, c), v, c, false); }
   }
   drawCam(L);
   if (L.shape === 'full') { ctx.fillStyle = 'rgba(255,255,255,.15)'; ctx.fillRect(0, L.line - 1, W, 2); }
@@ -493,6 +540,7 @@ function frame(now) {
   if (window.extrasDraw) extrasDraw(L);
   drawParticles();
   drawWatermark();
+  if (recTrack && R.recording) { try { recTrack.requestFrame(); } catch {} }
   drawPunchFlash(L);
   if (R.replayEnd != null && curTime() >= R.replayEnd) endReplay();
   placeOverlays(L);
@@ -722,11 +770,16 @@ $('#recCamOnly').addEventListener('click', () => { closeSheets(); startRec(); })
 function startRec() {
   if (!window.MediaRecorder || !cv.captureStream) return toast('Seu navegador não grava. Atualize o iOS.');
   ensureAudio();
-  const vs = cv.captureStream(30);
+  // captura manual: entra exatamente 1 quadro por desenho (requestFrame); sem isso o navegador captura por conta e duplica/pula
+  let vs = cv.captureStream(0); recTrack = vs.getVideoTracks()[0];
+  if (!recTrack || typeof recTrack.requestFrame !== 'function') { vs = cv.captureStream(30); recTrack = null; }
   const stream = new MediaStream([...vs.getVideoTracks(), ...recDest.stream.getAudioTracks()]);
-  recMime = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+  // H.264 High (aceleração por hardware) antes do baseline 3.0, que em 1080p caía no codificador por software e travava;
+  // VP8 antes do VP9 (VP9 é pesado demais pra codificar ao vivo no celular)
+  recMime = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.4d0028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
     .find((m) => MediaRecorder.isTypeSupported(m)) || '';
-  try { rec = new MediaRecorder(stream, recMime ? { mimeType: recMime, videoBitsPerSecond: S.res === '4k' ? 40000000 : S.res === '1080' ? 12000000 : 6000000 } : {}); }
+  const vbps = S.res === '4k' ? 30000000 : S.res === '1080' ? 14000000 : 8000000;
+  try { rec = new MediaRecorder(stream, recMime ? { mimeType: recMime, videoBitsPerSecond: vbps, audioBitsPerSecond: 192000 } : {}); }
   catch (e) { return toast('Erro ao gravar: ' + e.message); }
   if (window.onRecStart) onRecStart();
   chunks = []; rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); }; rec.onstop = finishRec; rec.start(1000);
@@ -734,7 +787,7 @@ function startRec() {
   toast(R.source ? 'Gravando! Dê play e reaja 🎙️' : 'Gravando sua câmera');
   if (window.prompterOnRec) prompterOnRec(true);
 }
-function stopRec() { if (rec && rec.state !== 'inactive') rec.stop(); R.recording = false; $('#recBtn').classList.remove('on'); if (window.prompterOnRec) prompterOnRec(false); }
+function stopRec() { recTrack = null; if (rec && rec.state !== 'inactive') rec.stop(); R.recording = false; $('#recBtn').classList.remove('on'); if (window.prompterOnRec) prompterOnRec(false); }
 async function finishRec() {
   const type = (rec && rec.mimeType) || recMime || 'video/mp4';
   const raw = new Blob(chunks, { type });

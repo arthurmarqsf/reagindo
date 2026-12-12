@@ -24,7 +24,7 @@ function loadSeg() {
   if (segMode || segLoading || segFail) return; segLoading = true;
   toast('Preparando o recorte de fundo… (só na 1ª vez demora)', 3500);
   try {
-    worker = new Worker('seg-worker.js?v=16');
+    worker = new Worker('seg-worker.js?v=17');
     const giveUp = setTimeout(() => { if (!segMode) { try { worker.terminate(); } catch {} worker = null; startMainSeg(); } }, 30000);
     worker.onmessage = (e) => {
       const m = e.data;
@@ -334,9 +334,14 @@ function showBlob(blob) {
 const Q = { files: [], i: 0 };
 $('#fileMulti').addEventListener('change', (e) => {
   const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
-  Q.files = fs; Q.i = 0; qLoad(); toast(fs.length > 1 ? `Fila com ${fs.length} vídeos 🎞️` : 'Vídeo carregado');
+  Q.files = fs; Q.i = 0; qLoad(); if (fs.length > 1) toast(`Fila com ${fs.length} itens 🎞️`);
 });
-function qLoad() { const f = Q.files[Q.i]; if (!f) return; setSource({ type: 'file', url: URL.createObjectURL(f), name: f.name }); syncExtras(); }
+function qLoad() {
+  const f = Q.files[Q.i]; if (!f) return; const url = URL.createObjectURL(f);
+  if ((f.type || '').startsWith('image/') || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(f.name)) { const img = new Image(); img.decoding = 'async'; img.src = url; setSource({ type: 'img', url, name: f.name, img }); }
+  else setSource({ type: 'file', url, name: f.name });
+  syncExtras();
+}
 function qGo(d, play) { if (Q.files.length < 2) return; const n = Q.i + d; if (n < 0 || n >= Q.files.length) return toast(d > 0 ? 'Fim da fila' : 'Início da fila'); Q.i = n; qLoad(); if (play) setTimeout(playMedia, 300); }
 $('#qPrev').addEventListener('click', () => qGo(-1, !R.paused));
 $('#qNext').addEventListener('click', () => qGo(1, !R.paused));
