@@ -194,27 +194,64 @@ function getCam() {
   if (!cameraRequest) cameraRequest = openCamera().finally(() => { cameraRequest = null; });
   return cameraRequest;
 }
-async function resumeYouTubeCamera() {
-  try {
-    if (cameraRequest) await cameraRequest;
-    else if (!camStream?.getVideoTracks().some(track => track.readyState === 'live')) await getCam();
-    if (cam.paused) await cam.play();
-  } catch {
-    toast('Confira a permissão da câmera e toque em ▶ para tentar de novo.', 4500);
-  }
+/* Câmera + microfone que se recuperam sozinhos.
+   No iPhone, quando o player do YouTube (ou uma ligação, Siri, outro app) toma o áudio, o sistema "interrompe" a captura:
+   as faixas ficam MUDAS (não terminam), então só checar readyState não basta. Aqui: vigia mute/ended + checagem
+   periódica, e pede câmera E microfone de novo (com limite pra não entrar em loop). */
+const capHeal = { busy: false, last: 0, tries: [] };
+function trackOk(t) { return !!t && t.readyState === 'live' && !t.muted && t.enabled !== false; }
+function captureHealthy() {
+  const v = camStream && camStream.getVideoTracks()[0], m = micStream && micStream.getAudioTracks()[0];
+  return trackOk(v) && trackOk(m) && !cam.paused;
 }
-async function openCamera() {
+async function healCapture(force) {
+  if (capHeal.busy || cameraRequest || capHeal.denied) return;
+  if (!force && captureHealthy()) return;
+  const v = camStream && camStream.getVideoTracks()[0], m = micStream && micStream.getAudioTracks()[0];
+  // só a reprodução da câmera parou: basta dar play
+  if (!force && trackOk(v) && trackOk(m) && cam.paused) { cam.play().catch(() => {}); return; }
+  const now = performance.now();
+  if (now - capHeal.last < 2500) return;
+  capHeal.tries = capHeal.tries.filter((t) => now - t < 30000);
+  if (capHeal.tries.length >= 4) { if (capHeal.tries.length === 4) { capHeal.tries.push(now); toast('O iPhone está bloqueando a câmera/microfone. Toque em ▶ ou na tela pra reativar.', 5000); } return; }
+  capHeal.busy = true; capHeal.last = now; capHeal.tries.push(now);
+  try {
+    if (R.recording && trackOk(v) && !trackOk(m)) await reopenMic(); // gravando: não derruba a câmera, só o mic
+    else await openCamera(true);
+    if (cam.paused) await cam.play().catch(() => {});
+  } catch (e) { console.warn('healCapture', e); if (e && (e.name === 'NotAllowedError' || e.name === 'NotFoundError')) capHeal.denied = true; }
+  finally { capHeal.busy = false; }
+}
+const resumeYouTubeCamera = () => healCapture(false);
+function watchTrack(t) {
+  if (!t || t._watched) return; t._watched = true;
+  t.addEventListener('ended', () => setTimeout(() => healCapture(false), 300));
+  t.addEventListener('mute', () => setTimeout(() => { if (t.muted) healCapture(false); }, 900));
+}
+async function reopenMic() {
+  const s = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
+  setMic(new MediaStream(s.getAudioTracks()));
+}
+function setMic(ms) {
+  if (micNode) { try { micNode.disconnect(); } catch {} micNode = null; }
+  if (micStream && micStream !== ms) micStream.getTracks().forEach((t) => t.stop());
+  micStream = ms; ms.getAudioTracks().forEach(watchTrack); hookMic();
+}
+async function openCamera(withMic) {
+  const micDead = !micStream || !trackOk(micStream.getAudioTracks()[0]);
+  const wantMic = withMic || micDead;
   if (camStream) camStream.getTracks().forEach((t) => t.stop());
   const s = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: S.facing, width: { ideal: S.res === '4k' ? 3840 : 1920 }, height: { ideal: S.res === '4k' ? 2160 : 1080 }, frameRate: { ideal: 30, max: 30 } },
-    audio: micStream ? false : micConstraints(),
+    audio: wantMic ? micConstraints() : false,
   });
-  camStream = new MediaStream(s.getVideoTracks()); cam.srcObject = camStream; cam.play().catch(() => {});
-  if (!micStream && s.getAudioTracks().length) { micStream = new MediaStream(s.getAudioTracks()); hookMic(); }
+  camStream = new MediaStream(s.getVideoTracks()); camStream.getVideoTracks().forEach(watchTrack);
+  cam.srcObject = camStream; cam.play().catch(() => {});
+  if (s.getAudioTracks().length) setMic(new MediaStream(s.getAudioTracks()));
 }
-/* Voz com qualidade de rádio: o "cancelamento de ruído" e o "ganho automático" do celular deixam a voz abafada e
-   bombando, então ficam DESLIGADOS. No lugar, uma cadeia de estúdio: corta grave de vento/mesa, dá presença,
-   comprime (volume sempre igual) e um limitador final na mixagem (voz + vídeo + sons nunca estouram). */
+// rede de segurança: a cada 2 s confere se câmera/mic continuam vivos (eventos de mute nem sempre chegam no iOS)
+setInterval(() => { if (document.visibilityState === 'visible' && (camStream || micStream)) healCapture(false); }, 2000);
+['pointerdown', 'touchend'].forEach((ev) => document.addEventListener(ev, () => { if (!captureHealthy()) healCapture(false); }, { passive: true }));
 function micConstraints() {
   return { echoCancellation: !S.fone, noiseSuppression: false, autoGainControl: false, channelCount: 1, sampleRate: 48000, sampleSize: 16 };
 }
@@ -254,10 +291,7 @@ function hookMic() {
 async function restartMic() {
   if (R.recording) return toast('Vale na próxima gravação');
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
-    if (micNode) { micNode.disconnect(); micNode = null; }
-    if (micStream) micStream.getTracks().forEach((t) => t.stop());
-    micStream = new MediaStream(s.getAudioTracks()); hookMic();
+    await reopenMic();
     toast(S.fone ? 'Voz de estúdio (com fone) 🎧' : 'Anti-eco ligado (sem fone) 🔊');
   } catch (e) { toast('Não consegui trocar o microfone: ' + e.message); }
 }
@@ -819,7 +853,7 @@ $('#closeResult').addEventListener('click', () => { $('#result').classList.add('
 
 /* ================= início ================= */
 async function wake() { try { await navigator.wakeLock.request('screen'); } catch {} }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); if (isYT()) resumeYouTubeCamera(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); healCapture(false); } });
 applyUI(); setPaused(true); wake(); requestAnimationFrame(frame);
 (async () => {
   try { await getCam(); }

@@ -1,4 +1,4 @@
-const C = 'reagindo-v17';
+const C = 'reagindo-v18';
 const SONS = ['risada', 'plateia', 'aplausos', 'buzina', 'rufar', 'triste', 'grilo', 'explosao', 'campainha'].map((s) => 'sons/' + s + '.m4a');
 const ASSETS = ['./', 'index.html', 'style.css', 'fixmp4.js', 'app.js', 'editor.js', 'prompter.js', 'extras.js', 'install.js', 'seg-worker.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', ...SONS];
 // "reload" = ignora o cache do navegador na instalação (senão uma versão velha pode ficar presa)
